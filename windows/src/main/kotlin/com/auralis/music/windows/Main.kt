@@ -44,6 +44,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 private const val TAG = "AuralisWindows"
+/** Run by the MSI after its files are in place (scripts/add-msi-overlay-step.ps1). */
+internal const val PREPARE_LIBVLC_ARGUMENT = "--prepare-libvlc"
 private val isMacPlatform = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
 
 private data class ReadyComponents(
@@ -113,6 +115,18 @@ fun main(args: Array<String>) {
         kotlin.system.exitProcess(com.auralis.music.windows.media.GameOverlayOptOut.setupFromInstaller())
     if (args.contains(com.auralis.music.windows.media.GameOverlayOptOut.ARGUMENT))
         kotlin.system.exitProcess(com.auralis.music.windows.media.GameOverlayOptOut.applyElevated())
+    // The installer's last step, also in silent updates (scripts/add-msi-overlay-step.ps1): libVLC's
+    // plugin cache stores each plugin's file time, which installing changes, so the first start after
+    // every install or update rebuilt it before the window appeared (20.6s after the 1.0.2 update,
+    // 2026-11-28). Built here instead, while the installer is still running.
+    if (args.contains(PREPARE_LIBVLC_ARGUMENT)) {
+        val started = System.currentTimeMillis()
+        val vlc = System.getProperty("compose.application.resources.dir")?.let { java.io.File(it, "vlc") }
+        runCatching { com.auralis.music.desktop.playback.VlcAudioPlayer.createOrNull(vlc)?.release() }
+            .onFailure { Log.w(TAG, "libVLC cache not prepared: ${it.message}") }
+        Log.i(TAG, "Installer step: libVLC plugin cache ready in ${System.currentTimeMillis() - started}ms")
+        kotlin.system.exitProcess(0)
+    }
     val allowMultiple = args.contains("--allow-multiple") || args.contains("--self-test")
     var singleInstanceLock = if (!allowMultiple) SingleInstanceApp.tryAcquire(dataDir) else null
     if (!allowMultiple && singleInstanceLock == null) {
@@ -540,6 +554,21 @@ fun main(args: Array<String>) {
             if ((windowVisible && !windowState.isMinimized) || immersive.trigger != null) return@LaunchedEffect
             kotlinx.coroutines.delay(15_000)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.auralis.music.windows.media.WorkingSetTrim.trim() }
+        }
+        // Covered entirely by the foreground window, the artwork auras stop (see WindowOcclusion).
+        LaunchedEffect(Unit) {
+            if (isMac) return@LaunchedEffect
+            while (true) {
+                kotlinx.coroutines.delay(1_000)
+                val handle = (composeWindow as? androidx.compose.ui.awt.ComposeWindow)?.windowHandle ?: continue
+                val covered = windowVisible && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.auralis.music.windows.media.WindowOcclusion.isCovered(handle)
+                }
+                if (covered != com.auralis.music.windows.media.WindowOcclusion.covered.value) {
+                    com.auralis.music.windows.media.WindowOcclusion.covered.value = covered
+                    Log.i(TAG, "Window ${if (covered) "covered: auras paused" else "uncovered: auras running"}")
+                }
+            }
         }
         // Open but behind other windows for a minute (the usual way music plays), memory goes back too:
         // 2026-11-28 the visible, unfocused app sat at 1071 MB with a 148 MB heap. Once per stretch
