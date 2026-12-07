@@ -421,6 +421,7 @@ tasks.register<JavaExec>("verifyYouTubeLibrary") {
 val desktopResources = tasks.named<ProcessResources>("processResources") {
     from("local-resources")
     from("version.properties") { rename { "windows-version.properties" } }
+    from("icons/auralis.ico") { into("app-icon") }
 }
 
 val verifyDesktopFirebaseConfiguration by tasks.registering {

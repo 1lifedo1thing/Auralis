@@ -1,6 +1,7 @@
 package com.auralis.music.data.network
 
 import android.util.Log
+import com.auralis.music.domain.model.AudioQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -247,6 +248,31 @@ object AudioStreamResolver {
         }
     }
 
+    const val PREMIUM_LOOKUP_TIMEOUT_MS = 6_000L
+
+    fun prefersPremium(quality: AudioQuality): Boolean =
+        YouTubeSession.isSignedIn && (quality == AudioQuality.HIGH || quality == AudioQuality.AUTO)
+
+    /** An authenticated upgrade for playback, kept apart from the public stream cache keys. */
+    suspend fun resolvePremiumPlaybackStream(videoId: String, quality: AudioQuality): String? {
+        if (!prefersPremium(quality)) return null
+        val target = KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
+        val session = YouTubeSession.revision
+        val key = "${target}_premium_$session"
+        val stream = getCachedStream(key) ?: withTimeoutOrNull(PREMIUM_LOOKUP_TIMEOUT_MS) {
+            try {
+                InnerTubePlayerResolver.resolveSignedInStream(target, premiumOnly = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return null
+        if (session != YouTubeSession.revision || !YouTubeSession.isSignedIn) return null
+        cacheStream(key, stream)
+        return stream
+    }
+
     private fun isMeteredConnection(context: android.content.Context?): Boolean {
         if (context == null) return false
         return try {
@@ -269,7 +295,8 @@ object AudioStreamResolver {
         duration: Long = 0L,
         // Playback skips a recent failure because its web engine can take over; downloads have no such fallback.
         retryFailedExtraction: Boolean = false,
-        allowLossless: Boolean = true
+        allowLossless: Boolean = true,
+        premiumRecordingId: String? = null
     ): String? = withContext(Dispatchers.IO) {
         if (videoId.startsWith("unavailable:")) return@withContext null
         val effectiveTargetId = KNOWN_STUDIO_REPLACEMENTS[videoId] ?: videoId
@@ -304,6 +331,13 @@ object AudioStreamResolver {
                 cacheStream(losslessCacheKey, diskCachedLossless.url)
                 diagLog("[Diag-Resolver] Lossless Disk SongCache HIT for $effectiveTargetId ('$title') - 0ms, 0 credits")
                 return@withContext diskCachedLossless.url
+            }
+        }
+
+        if (!canUseLossless && premiumRecordingId != null) {
+            resolvePremiumPlaybackStream(premiumRecordingId, quality)?.let {
+                com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
+                return@withContext it
             }
         }
 
@@ -363,6 +397,9 @@ object AudioStreamResolver {
             com.auralis.music.data.datastore.LosslessSourcesManager.recordResolvedStream(videoId, null)
 
             if (canUseLossless) {
+                if (premiumRecordingId != null) {
+                    resolvePremiumPlaybackStream(premiumRecordingId, quality)?.let { return@withContext it }
+                }
                 val fallbackCached = getCachedStream(cacheKey) ?: getCachedStream(effectiveTargetId) ?: getCachedStream(videoId)
                 if (!fallbackCached.isNullOrBlank()) {
                     diagLog("[Diag-Resolver] Lossless miss; using cached fallback for $effectiveTargetId ('$title')")

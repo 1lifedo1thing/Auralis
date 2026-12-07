@@ -30,6 +30,8 @@ private const val VIBRANT_FLOOR = 0.4f
  * The blend only reaches what is drawn into the same layer, so nothing between this and the
  * backdrop may composite offscreen (they don't at rest; a fading parent briefly does).
  */
+internal fun Modifier.vibrantChrome(enabled: Boolean): Modifier = if (enabled) vibrantChrome() else this
+
 internal fun Modifier.sliderBackdropBlend(enabled: Boolean): Modifier =
     if (enabled) vibrantChrome(floorAlpha = 0.22f) else this
 

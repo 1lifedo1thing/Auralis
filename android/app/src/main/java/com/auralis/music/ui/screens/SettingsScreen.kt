@@ -81,6 +81,7 @@ fun SettingsScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         SettingsPage(
+            progressiveBlur = true,
             title = str(R.string.settings),
             onBack = onDismiss,
             modifier = Modifier.auralisPushParent(sectionPush)
@@ -148,7 +149,8 @@ fun SettingsScreen(
                             SettingsPage(
                                 title = str(R.string.player_and_audio),
                                 onBack = { activeDialog = null },
-                                modifier = Modifier.auralisPushParent(losslessPush)
+                                modifier = Modifier.auralisPushParent(losslessPush),
+                                progressiveBlur = true
                             ) {
                             item(key = "group_player") {
                                 SettingsGroup(str(R.string.player)) {
@@ -232,9 +234,10 @@ fun SettingsScreen(
                                     if (deviceSync.deviceSyncAvailable) {
                                         SettingsSwitchRow(Icons.Default.Settings, "Device Sync", "Control playback across your devices", syncEnabled, deviceSync::setDeviceSyncEnabled)
                                     } else {
-                                        SettingsRow(Icons.Default.Settings, "Device Sync", "Connect is unavailable in this build", onClick = {}) {
-                                            Switch(checked = false, onCheckedChange = null, enabled = false)
-                                        }
+                                        SettingsSwitchRow(
+                                            Icons.Default.Settings, "Device Sync", "Connect is unavailable in this build",
+                                            checked = false, onCheckedChange = null
+                                        )
                                     }
                                     SettingsSwitchRow(Icons.Default.SurroundSound, str(R.string.t_3d_spatial_soundstage), str(R.string.android_audio_virtualization_when_suppor), settings.spatialAudio, onToggleSpatialAudio)
                                     SettingsSwitchRow(Icons.Default.GraphicEq, str(R.string.gapless_playback), str(R.string.preload_the_next_track_for_smoother_tran), settings.gaplessPlayback, onToggleGaplessPlayback)
