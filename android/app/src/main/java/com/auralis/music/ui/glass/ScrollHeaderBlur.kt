@@ -27,6 +27,7 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInputScale
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
@@ -55,7 +56,7 @@ internal fun LazyListState.headerBlurProgress(start: Float, ramp: Float): Float 
 private val BlurFootMask = Brush.verticalGradient(
     *Array(7) { i ->
         val fraction = i / 6f
-        (0.38f + fraction * 0.62f) to Color.Black.copy(alpha = 1f - EaseInOut.transform(fraction))
+        (0.58f + fraction * 0.42f) to Color.Black.copy(alpha = 1f - EaseInOut.transform(fraction))
     }
 )
 
@@ -86,9 +87,41 @@ internal fun ScrollHeaderBlur(
                 backgroundColor = background
                 blurRadius = 24.dp
                 noiseFactor = 0f
-                // Feather the captured blur into the original content with BlurFootMask.
-                inputScale = HazeInputScale.Fixed(0.5f)
+                tints = emptyList()
+                inputScale = HazeInputScale.Fixed(0.35f)
+                progressive = HazeProgressive.verticalGradient(
+                    easing = EaseInOut, startIntensity = 1f, endIntensity = 0f
+                )
             }
+    )
+}
+
+/** Blur the page glow and its scrolling content together behind the settings controls. */
+@Composable
+internal fun SettingsHeaderBackdrop(
+    backdrop: Backdrop,
+    headerHeight: Dp,
+    strength: () -> Float
+) {
+    val scale = 0.5f
+    Box(
+        Modifier.fillMaxWidth().height(headerHeight + 16.dp)
+            .graphicsLayer {
+                alpha = strength()
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithContent {
+                drawContent()
+                drawRect(BlurFootMask, blendMode = BlendMode.DstIn)
+            }
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { RectangleShape },
+                effects = { blur(24.dp.toPx() * scale) },
+                highlight = null,
+                shadow = null,
+                backdropScale = scale
+            )
     )
 }
 

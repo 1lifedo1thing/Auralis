@@ -150,6 +150,7 @@ fun ExploreScreen(
     onPlayNext: (Track) -> Unit = {},
     onAddToQueue: (Track) -> Unit = {},
     onStartRadio: (Track) -> Unit = {},
+    onStartArtistRadio: (com.auralis.music.domain.recommendations.ArtistAffinity) -> Unit = {},
     onRemoveRecentQuery: (String) -> Unit = {},
     onClearRecentQueries: () -> Unit = {},
     /** Newest first; shown on the empty search screen. */
@@ -233,6 +234,7 @@ fun ExploreScreen(
         onAlbumClick(album)
     }
 
+    val detailMotion = com.auralis.music.ui.theme.LocalInterfaceMotion.current
     val reducedDetailMotion = LocalReducedMotion.current || !animateDetailNavigation
     val artworkOpening = LocalDetailArtworkMotion.current?.opening
 
@@ -288,6 +290,7 @@ fun ExploreScreen(
             detailPageTransition(
                 isBack = isNavigatingBack,
                 reducedMotion = reducedDetailMotion,
+                motion = detailMotion,
                 hasArtworkOpening = artworkOpening?.let {
                     (if (it.reversing) initialState else targetState) == it.key
                 } == true
@@ -827,7 +830,7 @@ com.auralis.music.ui.theme.ArtworkThemed(renderedDetail.album.thumbnail) {
                                             onChip = { exploreChipTitle = it?.title },
                                             onPlay = handleTrackClick,
                                             onTrackMenu = { selectedTrackForMenu = it },
-                                            onStartRadio = onStartRadio,
+                                            onStartArtistRadio = onStartArtistRadio,
                                             onOpenArtist = handleOpenArtist,
                                             onOpenAlbum = handleOpenAlbum
                                         ),

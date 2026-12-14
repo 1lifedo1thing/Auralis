@@ -1,10 +1,15 @@
 package com.auralis.music.ui.screens
 
-import com.auralis.music.ui.glass.ScrollHeaderBlur
-import com.auralis.music.ui.glass.rememberScrollHeaderBlur
-import com.auralis.music.ui.glass.scrollHeaderSource
+import com.auralis.music.ui.glass.SettingsHeaderBackdrop
 import com.auralis.music.ui.glass.supportsProgressiveHeaderBlur
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import com.auralis.music.ui.theme.LocalInterfaceMotion
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -42,11 +47,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.auralis.music.ui.theme.PushProgress
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import com.auralis.music.ui.theme.TileHandoff
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -81,15 +96,22 @@ private val LargeBadgeShape = RoundedCornerShape(18.dp)
 private val CardShape = RoundedCornerShape(26.dp)
 private val HeaderHeight = 72.dp
 
-// Short pages can reach the bottom before the usual 52.dp title transition finishes.
-// Include bottom content padding when measuring how much scrolling remains.
-private fun LazyListState.settingsHeaderScrollRange(defaultRange: Float): Float {
+private fun LazyListState.settingsHeaderCollapseProgress(): Float {
+    if (firstVisibleItemIndex > 0) return 1f
     val layout = layoutInfo
-    val last = layout.visibleItemsInfo.lastOrNull() ?: return defaultRange
-    if (firstVisibleItemIndex > 0 || last.index != layout.totalItemsCount - 1) return defaultRange
-    val remaining = (last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset)
-        .coerceAtLeast(0)
-    return minOf(defaultRange, (firstVisibleItemScrollOffset + remaining).toFloat().coerceAtLeast(1f))
+    val header = layout.visibleItemsInfo.firstOrNull { it.index == 0 } ?: return 0f
+    val scrolled = firstVisibleItemScrollOffset.toFloat()
+    val last = layout.visibleItemsInfo.last()
+    // A short page may reach the bottom before the heading can scroll out completely.
+    val range = if (last.index == layout.totalItemsCount - 1) {
+        val remaining = (last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset)
+            .coerceAtLeast(0)
+        minOf(header.size.toFloat(), scrolled + remaining)
+    } else header.size.toFloat()
+    // Let the heading travel with the list before fading into the pinned title.
+    val fadeStart = range * .52f
+    val fadeEnd = range * .94f
+    return EaseInOut.transform(((scrolled - fadeStart) / (fadeEnd - fadeStart).coerceAtLeast(1f)).coerceIn(0f, 1f))
 }
 
 /**
@@ -102,16 +124,19 @@ internal fun SettingsPage(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     progressiveBlur: Boolean = false,
+    predictiveBack: Boolean = false,
     actions: @Composable RowScope.(backdrop: Backdrop) -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
+    com.auralis.music.ui.theme.PageBackGesture(predictiveBack, onBack)
     val background = MaterialTheme.dynamicBackground
     val section = LocalSettingsSection.current
     val glassStyle = LocalLiquidGlass.current?.let { it.frost to it.light }
     val listState = rememberLazyListState()
-    val progressiveBlurControlsHeader = progressiveBlur &&
-        supportsProgressiveHeaderBlur(com.auralis.music.ui.theme.LocalAppearanceSettings.current)
-    val headerBlur = if (progressiveBlur) rememberScrollHeaderBlur() else null
+    val headerCollapse = remember(listState) { derivedStateOf { listState.settingsHeaderCollapseProgress() } }
+    val appearance = com.auralis.music.ui.theme.LocalAppearanceSettings.current
+    val progressiveBlurControlsHeader = progressiveBlur && supportsProgressiveHeaderBlur(appearance)
+    val showHeaderBlur = progressiveBlurControlsHeader && appearance.progressiveHeaderBlur
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = bottomChromePadding().calculateBottomPadding()
     // The titles fade on their own graphics layers. A theme switch made while this page sits
@@ -132,8 +157,7 @@ internal fun SettingsPage(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
-                    .scrollHeaderSource(headerBlur)
-                    .then(if (glassStyle != null) Modifier.layerBackdrop(listBackdrop) else Modifier),
+                    .then(if (glassStyle != null || showHeaderBlur) Modifier.layerBackdrop(listBackdrop) else Modifier),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBar + HeaderHeight, bottom = bottom),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
@@ -142,11 +166,7 @@ internal fun SettingsPage(
                         Column(
                             Modifier
                                 .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp)
-                                .graphicsLayer {
-                                    val fadeOutDistance = listState.settingsHeaderScrollRange(52.dp.toPx()) * (28f / 52f)
-                                    alpha = if (listState.firstVisibleItemIndex > 0) 0f
-                                        else (1f - listState.firstVisibleItemScrollOffset / fadeOutDistance).coerceIn(0f, 1f)
-                                }
+                                .graphicsLayer { alpha = 1f - headerCollapse.value }
                         ) {
                             section.icon?.let { icon ->
                                 SettingsBadge(icon, size = 58.dp, iconSize = 30.dp)
@@ -169,8 +189,14 @@ internal fun SettingsPage(
                 }
                 content()
             }
-            if (headerBlur != null) {
-                ScrollHeaderBlur(headerBlur, background, headerHeight = statusBar + HeaderHeight)
+            if (showHeaderBlur) {
+                val pageBackdrop = pageBackgroundGlass()?.backdrop
+                val headerBackdrop = if (pageBackdrop != null) {
+                    com.kyant.backdrop.backdrops.rememberCombinedBackdrop(pageBackdrop, listBackdrop)
+                } else listBackdrop
+                SettingsHeaderBackdrop(headerBackdrop, headerHeight = statusBar + HeaderHeight) {
+                    headerCollapse.value
+                }
             } else if (!progressiveBlurControlsHeader) key(background) {
                 PageGlowTopFade(
                     height = statusBar + HeaderHeight,
@@ -201,11 +227,7 @@ internal fun SettingsPage(
                     .statusBarsPadding()
                     .padding(start = 74.dp, end = 20.dp, top = 23.dp)
                     .graphicsLayer {
-                        val range = listState.settingsHeaderScrollRange(52.dp.toPx())
-                        val fadeInStart = range * (28f / 52f)
-                        val scrolled = if (listState.firstVisibleItemIndex > 0) 1f
-                            else ((listState.firstVisibleItemScrollOffset - fadeInStart) / (range - fadeInStart))
-                                .coerceIn(0f, 1f)
+                        val scrolled = headerCollapse.value
                         alpha = scrolled
                         translationY = (1f - scrolled) * 8.dp.toPx()
                     }
@@ -254,6 +276,50 @@ internal fun SettingsGroup(title: String?, content: @Composable ColumnScope.() -
     }
 }
 
+private class TilePosition {
+    var coordinates: LayoutCoordinates? = null
+    var source: Rect? = null
+}
+
+@Composable
+private fun Modifier.settingsClick(
+    destination: PushProgress?,
+    onClick: () -> Unit,
+    card: TilePosition? = null
+): Modifier {
+    if (destination == null) return clickable(onClick = onClick)
+    // Sample only on activation so scrolling never updates animation state.
+    val position = card ?: remember { TilePosition() }
+    return onGloballyPositioned { position.coordinates = it }.clickable {
+        destination.tile = position.coordinates?.takeIf { it.isAttached }
+            ?.let { if (card == null) it.boundsInRoot() else Rect(it.positionInRoot(), it.size.toSize()) }
+            ?.takeUnless { it.isEmpty }
+        position.source = destination.tile
+        onClick()
+    }
+}
+
+// The card stays in its original draw tree. Only move it while it is visible
+// through the page, then let the opaque page cover it for the rest of the trip.
+private fun Modifier.movingCard(destination: PushProgress?, card: TilePosition): Modifier =
+    if (destination == null) this else graphicsLayer {
+        val source = destination.tile
+        val viewport = destination.viewport
+        if (source != null && source === card.source && !viewport.isEmpty) {
+            val p = destination.value.coerceIn(0f, TileHandoff)
+            transformOrigin = TransformOrigin(0f, 0f)
+            translationX = (viewport.left - source.left) * p
+            translationY = (viewport.top - source.top) * p
+            scaleX = 1f + (viewport.width / source.width - 1f) * p
+            scaleY = scaleX
+        } else {
+            translationX = 0f
+            translationY = 0f
+            scaleX = 1f
+            scaleY = 1f
+        }
+    }
+
 /** A large square for the main page: the section's icon, name and what's inside. */
 @Composable
 internal fun SettingsTile(
@@ -261,15 +327,17 @@ internal fun SettingsTile(
     title: String,
     hint: String,
     modifier: Modifier = Modifier,
+    destination: PushProgress? = null,
     onClick: () -> Unit
 ) {
+    val card = remember { TilePosition() }
     OptionalGlassCard(
         shape = CardShape,
         color = MaterialTheme.colorScheme.onBackground.copy(alpha = .07f),
         border = null,
-        modifier = modifier
+        modifier = modifier.movingCard(destination, card)
     ) {
-        Column(Modifier.fillMaxWidth().height(136.dp).clickable(onClick = onClick).padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().height(136.dp).settingsClick(destination, onClick, card).padding(16.dp)) {
             SettingsBadge(icon, size = 42.dp, iconSize = 23.dp)
             Spacer(Modifier.weight(1f))
             Text(
@@ -294,15 +362,16 @@ internal fun SettingsTile(
 
 /** The wide card leading the main page. */
 @Composable
-internal fun SettingsFeatureCard(icon: ImageVector, title: String, hint: String, onClick: () -> Unit) {
+internal fun SettingsFeatureCard(icon: ImageVector, title: String, hint: String, destination: PushProgress? = null, onClick: () -> Unit) {
+    val card = remember { TilePosition() }
     OptionalGlassCard(
         shape = CardShape,
         color = MaterialTheme.colorScheme.onBackground.copy(alpha = .07f),
         border = null,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().movingCard(destination, card)
     ) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(18.dp),
+            Modifier.fillMaxWidth().settingsClick(destination, onClick, card).padding(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SettingsBadge(icon, size = 54.dp, iconSize = 28.dp)
@@ -318,12 +387,16 @@ internal fun SettingsFeatureCard(icon: ImageVector, title: String, hint: String,
 
 @Composable
 internal fun SettingsRowIcon(icon: ImageVector, busy: Boolean) {
-    if (busy) {
-        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.dynamicPrimary, strokeWidth = 2.dp)
+    androidx.compose.animation.Crossfade(
+        targetState = busy, animationSpec = LocalInterfaceMotion.current.fade, label = "Row status"
+    ) { loading ->
+        if (loading) {
+            Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.dynamicPrimary, strokeWidth = 2.dp)
+            }
+        } else {
+            SettingsBadge(icon)
         }
-    } else {
-        SettingsBadge(icon)
     }
 }
 
@@ -338,12 +411,16 @@ private fun SettingsRowText(title: String, subtitle: String?, modifier: Modifier
         )
         if (!subtitle.isNullOrBlank()) {
             Spacer(Modifier.height(1.dp))
-            Text(
-                text = subtitle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                lineHeight = 16.sp
-            )
+            androidx.compose.animation.Crossfade(
+                targetState = subtitle, animationSpec = LocalInterfaceMotion.current.fade, label = "Setting value"
+            ) { value ->
+                Text(
+                    text = value,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp
+                )
+            }
         }
     }
 }
@@ -354,13 +431,14 @@ internal fun SettingsRow(
     title: String,
     subtitle: String? = null,
     busy: Boolean = false,
+    destination: PushProgress? = null,
     onClick: () -> Unit,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .settingsClick(destination, onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -377,9 +455,10 @@ internal fun SettingsNavRow(
     icon: ImageVector,
     title: String,
     subtitle: String? = null,
+    destination: PushProgress? = null,
     onClick: () -> Unit
 ) {
-    SettingsRow(icon, title, subtitle, onClick = onClick) {
+    SettingsRow(icon, title, subtitle, destination = destination, onClick = onClick) {
         Icon(
             Icons.Default.ChevronRight,
             null,
@@ -423,4 +502,19 @@ internal fun SettingsSwitchRow(
             interactionSource = interactions
         )
     }
+}
+
+
+@Composable
+internal fun SettingsReveal(visible: Boolean, content: @Composable () -> Unit) {
+    val motion = LocalInterfaceMotion.current
+    if (motion.reduced) {
+        if (visible) content()
+        return
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(motion.control(), expandFrom = Alignment.Top) + fadeIn(motion.fade),
+        exit = shrinkVertically(motion.control(), shrinkTowards = Alignment.Top) + fadeOut(motion.fade)
+    ) { content() }
 }
